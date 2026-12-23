@@ -64,7 +64,9 @@
         <p><code>what</code> as a question pronoun → <strong>cua</strong></p>
         <p><code>which + noun</code> → <strong>cual + noun</strong></p>
         <p><code>who</code> → <strong>ci</strong></p>
-        <p><code>think/say/know that…</code> → clause marker <strong>ce</strong></p>
+        <p><code>happy/think/know that + clause</code> → <strong>ce</strong></p>
+        <p><code>the car that… / the man that…</code> → <strong>cual / ci</strong></p>
+        <p><code>that car / I know that</code> → <strong>acel</strong></p>
         <p><code>whether…</code> / yes-no questions → <strong>esce</strong></p>
         <p>Common pronouns, articles, basic verb forms, and dictionary-backed content words.</p>
       </div>
@@ -80,13 +82,13 @@
   const builtin = {
     'i':'me','me':'me','you':'tu','he':'el','she':'el','it':'lo','we':'nos','they':'los',
     'my':'mea','your':'tua','his':'sua','her':'sua','our':'nosa','their':'sua',
-    'the':'la','a':'un','an':'un','this':'esta','these':'estas','that':'acel','those':'aceles',
+    'the':'la','a':'un','an':'un','this':'esta','these':'estas','those':'aceles',
     'what':'cua','which':'cual','who':'ci','where':'do','when':'cuando','why':'perce','how':'como',
     'is':'es','are':'es','am':'es','was':'ia es','were':'ia es','be':'es','been':'es',
     'do':'fa','does':'fa','did':'ia fa','have':'ave','has':'ave','had':'ia ave',
     'can':'pote','could':'ta pote','will':'va','would':'ta','should':'debe','must':'debe',
     'not':'no','no':'no','yes':'si','and':'e','or':'o','but':'ma','because':'car','if':'si',
-    'whether':'esce','that':'ce','to':'a','of':'de','in':'en','on':'sur','with':'con','for':'per',
+    'whether':'esce','that':'acel','to':'a','of':'de','in':'en','on':'sur','with':'con','for':'per',
     'think':'pensa','thinks':'pensa','thought':'ia pensa','say':'dise','says':'dise','said':'ia dise',
     'know':'sabe','knows':'sabe','knew':'ia sabe','want':'vole','wants':'vole','like':'gusta','likes':'gusta',
     'eat':'come','eats':'come','eating':'come','ate':'ia come','read':'leje','reads':'leje','reading':'leje',
@@ -218,6 +220,138 @@
       .replace(/\bwill\s+not\b/gi,'not will');
   }
 
+
+  // English clause analysis for THAT. Check real POS tags rather than the
+  // permissive dictionaryWord() fallback (which could label any known word a noun).
+  const clausePronouns = new Set(['i','you','he','she','it','we','they','someone','somebody','everyone','everybody','nobody','nothing','something','there']);
+  const clauseDeterminers = new Set(['a','an','the','my','your','his','her','its','our','their','this','that','these','those','some','any','every','each','no','all','both']);
+  const finiteAux = new Set(['am','is','are','was','were','do','does','did','have','has','had','will','would','can','could','shall','should','must','may','might']);
+  const contentVerbs = new Set('think say know believe hope hear see feel ask understand remember forget realize realise suppose assume guess imagine agree admit deny explain tell promise notice discover learn decide announce claim suggest expect fear doubt report declare confirm recognize recognise regret mean'.split(' '));
+  const contentAdjectives = new Set('happy glad pleased sad sorry surprised certain sure afraid worried relieved delighted amazed grateful proud upset disappointed confident convinced aware hopeful anxious possible impossible likely unlikely obvious clear true false good strange interesting important remarkable unfortunate lucky'.split(' '));
+  const contentNouns = new Set('fact idea belief thought claim report news rumor rumour possibility assumption impression hope fear suspicion doubt conclusion suggestion statement promise evidence opinion feeling notion decision realization realisation message dream story knowledge assurance argument'.split(' '));
+  const animateNouns = new Set('person people man men woman women child children boy girl friend mother father parent son daughter brother sister aunt uncle cousin teacher student doctor nurse driver worker president singer musician player neighbor neighbour colleague boss customer guest visitor stranger human baby adult kid dog cat bird horse cow sheep goat pig fish lion tiger elephant mouse rat rabbit duck chicken pet animal wolf bear monkey insect bee'.split(' '));
+  const irregularBases = {
+    thought:'think',said:'say',knew:'know',heard:'hear',saw:'see',felt:'feel',told:'tell',left:'leave',
+    bought:'buy',brought:'bring',found:'find',made:'make',took:'take',gave:'give',got:'get',went:'go',
+    came:'come',ate:'eat',drank:'drink',wrote:'write',read:'read',ran:'run',slept:'sleep',sent:'send',
+    spent:'spend',lost:'lose',won:'win',met:'meet',held:'hold',understood:'understand',forgot:'forget',
+    broke:'break',spoke:'speak',drove:'drive',caught:'catch',taught:'teach',sold:'sell',stood:'stand',
+    sat:'sit',began:'begin',grew:'grow',killed:'kill',paid:'pay',had:'have',did:'do'
+  };
+  const irregularNouns = {men:'man',women:'woman',children:'child',people:'person',mice:'mouse',geese:'goose',teeth:'tooth',feet:'foot'};
+  function candidatesFor(word, kind) {
+    return (forms.get(word) || []).filter(entry => entry.pos === kind);
+  }
+  function nounBase(word) {
+    if (commonNouns.has(word) || animateNouns.has(word)) return irregularNouns[word] || word;
+    if (candidatesFor(word,'nom').length) return word;
+    if (irregularNouns[word]) return irregularNouns[word];
+    for (const base of [word.endsWith('ies') ? word.slice(0,-3)+'y' : '',word.endsWith('es') ? word.slice(0,-2) : '',word.endsWith('s') ? word.slice(0,-1) : '']) {
+      if (base && (commonNouns.has(base) || candidatesFor(base,'nom').length)) return base;
+    }
+    return '';
+  }
+  function verbBase(word) {
+    if (irregularBases[word]) return irregularBases[word];
+    if (finiteAux.has(word) || contentVerbs.has(word) || candidatesFor(word,'verbo').length) return word;
+    const bases = [];
+    if (word.endsWith('ies')) bases.push(word.slice(0,-3)+'y');
+    if (word.endsWith('s')) bases.push(word.slice(0,-1));
+    if (word.endsWith('es')) bases.push(word.slice(0,-2));
+    if (word.endsWith('ed')) {
+      const stem=word.slice(0,-2);
+      if (word.endsWith('ied')) bases.push(word.slice(0,-3)+'y');
+      bases.push(stem,stem+'e');
+      if (stem.length > 2 && stem.at(-1) === stem.at(-2)) bases.push(stem.slice(0,-1));
+    }
+    return bases.find(base=>contentVerbs.has(base)||candidatesFor(base,'verbo').length)||'';
+  }
+  function isAdjective(word) {
+    return contentAdjectives.has(word) || candidatesFor(word,'ajetivo').length > 0;
+  }
+  function plausiblePredicate(word) {
+    return finiteAux.has(word) || Boolean(verbBase(word));
+  }
+  function clauseAfterThat(tokens, start) {
+    const t = i=>normalize(tokens[i]||'');
+    const first=t(start);
+    if (!first || /^[^a-z]/.test(first) || finiteAux.has(first)) return null;
+    // Find a finite-looking predicate following a subject. A bare singular
+    // count noun immediately following THAT normally belongs to a demonstrative.
+    let at=start+1;
+    // Demonstratives can be pronouns too: "I think that that is good."
+    if (['that','this','these','those'].includes(first) && plausiblePredicate(t(at))) return {predicate:at};
+    if (clausePronouns.has(first)) {
+      while (['not','never','always','often','also','already','still','just','really','probably'].includes(t(at))) at++;
+      return plausiblePredicate(t(at)) ? {predicate:at} : null;
+    }
+    if (clauseDeterminers.has(first)) {
+      for (let i=start+1;i<Math.min(tokens.length,start+7);i++) {
+        if (/^[^a-z]/.test(t(i))) break;
+        if (nounBase(t(i)) || /^[A-Z]/.test(tokens[i]||'')) {
+          let j=i+1;
+          while (['not','never','always','often','also','already','still','just','really','probably'].includes(t(j))) j++;
+          if (plausiblePredicate(t(j))) return {predicate:j};
+          // A noun phrase may contain a relative clause before the main
+          // predicate: "I think that the dog that eats is small."
+          if (['that','which','who'].includes(t(j))) {
+            let relativePredicate = false;
+            for (let k=j+1;k<Math.min(tokens.length,j+14);k++) {
+              if (/^[^a-z]/.test(t(k))) break;
+              if (plausiblePredicate(t(k))) {
+                if (relativePredicate && finiteAux.has(t(k))) return {predicate:k};
+                relativePredicate=true;
+              }
+            }
+          }
+        }
+      }
+      return null;
+    }
+    const plural = Boolean(irregularNouns[first]) || (first.endsWith('s') && Boolean(nounBase(first)));
+    const proper = /^[A-Z]/.test(tokens[start]||'') && first!=='i';
+    const mass = ['water','food','music','money','coffee','time','information','work','news','life','love','rain','snow','traffic','people'].includes(first);
+    if ((plural || proper || mass) && plausiblePredicate(t(at))) return {predicate:at};
+    return null;
+  }
+  function classifyThat(tokens, i) {
+    const t = j=>normalize(tokens[j]||'');
+    const prev=t(i-1), next=t(i+1), prior=t(i-2);
+    const clause=clauseAfterThat(tokens,i+1);
+    // Fixed subordinate expressions are translated as a unit elsewhere.
+    if (prev==='than' || prev==='that') return {word:'acel',uncertain:false};
+    if (!next || /^[^a-z]/.test(next)) return {word:'acel',uncertain:false};
+    if (clause && (i===0 || contentVerbs.has(verbBase(prev)) || isAdjective(prev) && !nounBase(prev))) {
+      return {word:'ce',uncertain:false};
+    }
+    // An adjective can also have a noun entry (e.g. "sure", "content").
+    // Prefer its predicative reading after BE rather than the noun reading.
+    if (clause && isAdjective(prev) && (contentAdjectives.has(prev) || ['am','is','are','was','were','be','been'].includes(prior))) {
+      return {word:'ce',uncertain:false};
+    }
+    const antecedent=nounBase(prev);
+    if (antecedent && (clause || plausiblePredicate(next))) {
+      if (clause && contentNouns.has(antecedent)) {
+        const verb=verbBase(t(clause.predicate));
+        const after=t(clause.predicate+1);
+        // These verbs need an object in their ordinary transitive sense.
+        // "the idea that I had" contrasts with "the idea that he left".
+        const likelyGap=new Set('have buy read see hear find write make take like want need receive share send give bring choose mention discuss keep remember forget tell know understand mean'.split(' '));
+        if (!likelyGap.has(verb) || (after && /^[a-z]/.test(after) && !finiteAux.has(after))) {
+          return {word:'ce',uncertain:false};
+        }
+      }
+      const animate=animateNouns.has(prev) || animateNouns.has(antecedent);
+      return {word:animate?'ci':'cual',uncertain:false};
+    }
+    if (clause && !antecedent) return {word:'ce',uncertain:true};
+    return {word:'acel',uncertain:false};
+  }
+
+  // Multiword dictionary glosses can otherwise hide a THAT token from the
+  // clause analyzer. Keep conventional conjunctions, analyze other uses locally.
+  const thatConjunctionPhrases = new Set(['so that','in order that','provided that','in that','now that','except that','given that','seeing that','considering that','such that','as long as that']);
+
   function translateSentence(raw) {
     const trimmed = raw.trim();
     if (!trimmed) return { text:'', uncertain:false };
@@ -227,7 +361,6 @@
     const q = punctuation.includes('?');
 
     // Clause markers depend on syntax: complementizer vs determiner/relative marker.
-    const hasWhether = /\bwhether\b/i.test(body);
     let words = body.match(/[A-Za-zÀ-ÖØ-öø-ÿ]+(?:['’][A-Za-z]+|(?<=s)['’])?|[^\sA-Za-zÀ-ÖØ-öø-ÿ]/g) || [];
     let out = [];
     let uncertain = false;
@@ -267,8 +400,11 @@
         continue;
       }
       const phrase = longestPhrase(tokens,i);
+      // Resolve grammatical THAT before a generic dictionary phrase can swallow it.
+      const crossesThat = phrase && phrase.key.split(' ').includes('that') && !thatConjunctionPhrases.has(phrase.key);
       // The existing meal and posture rules supply contextual wording for these pairs.
-      if (phrase && !['eat dinner','have dinner','lay down','lie down'].includes(phrase.key)) {
+      const crossesCopula = phrase && i>0 && /^(here|there) (is|are|was|were)$/.test(phrase.key);
+      if (phrase && !crossesThat && !crossesCopula && !['eat dinner','have dinner','lay down','lie down'].includes(phrase.key)) {
         out.push(phrase.head.replace(/\bal\b/g, 'a la'));
         i += phrase.size - 1;
         continue;
@@ -297,6 +433,10 @@
         i++;
         continue;
       }
+      if (word === 'so' && isAdjective(following) && third==='that') {
+        out.push('tan');
+        continue;
+      }
       if (word === 'now') {
         out.push('aora');
         continue;
@@ -312,11 +452,9 @@
       const prev = normalize(tokens[i-1] || ''), next = normalize(tokens[i+1] || '');
 
       if (key === 'that') {
-        const followsNoun = commonNouns.has(prev) || Boolean(dictionaryWord(prev, 'noun'));
-        const followsComplementVerb = /\b(think|thinks|thought|say|says|said|know|knows|knew|believe|believes|believed|hope|hopes|hoped|hear|heard|see|saw|feel|felt|ask|asked)\s+that\b/i.test(body);
-        if (followsComplementVerb) out.push('ce');
-        else if (followsNoun) out.push('cual');
-        else out.push('acel');
+        const role=classifyThat(tokens,i);
+        out.push(role.word);
+        uncertain ||= role.uncertain;
         continue;
       }
       if (key === 'whether') { out.push('esce'); continue; }
@@ -333,10 +471,20 @@
       if (q && i === 0 && ['is','are','am','can','could','will','would','have','has'].includes(key)) {
         out.push('Esce'); continue;
       }
-      if (hasWhether && key === 'that') { out.push('esce'); continue; }
       let mapped;
-      const subjectBefore = ['i','you','he','she','it','we','they','who'].includes(prev) || commonNouns.has(prev);
-      if (subjectBefore && key.endsWith('ed') && !builtin[key]) {
+      if (key==='right' && ['am','is','are','was','were','be','been'].includes(prev) && (!next || /^[^a-z]/.test(next) || ['that','and','but','about'].includes(next))) mapped='coreta';
+      const subjectBefore = ['i','you','he','she','it','we','they','who'].includes(prev) || (prev==='that' && ['ci','cual'].includes(out.at(-1))) || commonNouns.has(prev);
+      if (subjectBefore && !builtin[key]) {
+        const base=verbBase(key);
+        if (base && base!==key) {
+          const past = Object.hasOwn(irregularBases,key) || key.endsWith('ed');
+          const preferred = {buy:'compra',hear:'oia',leave:'parti',live:'vive',break:'rompe',write:'scrive',find:'trova',sell:'vende',tell:'dise',feel:'senti',see:'vide',know:'sabe',think:'pensa'};
+          const choices=candidatesFor(base,'verbo');
+          const verb=preferred[base] || (builtin[base] && !builtin[base].includes(' ') ? builtin[base] : '') || choices[0]?.head;
+          if (verb) mapped=(past?'ia ':'')+verb;
+        }
+      }
+      if (!mapped && subjectBefore && key.endsWith('ed') && !builtin[key]) {
         const stem = key.slice(0, -2);
         const bases = [key.endsWith('ied') ? stem.slice(0,-1) + 'y' : stem, stem + 'e'];
         if (stem.length > 2 && stem.at(-1) === stem.at(-2)) bases.push(stem.slice(0,-1));
