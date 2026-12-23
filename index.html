@@ -67,6 +67,9 @@
         <p><code>happy/think/know that + clause</code> → <strong>ce</strong></p>
         <p><code>the car that… / the man that…</code> → <strong>cual / ci</strong></p>
         <p><code>that car / I know that</code> → <strong>acel</strong></p>
+        <p><code>something that… / someone that…</code> → <strong>cual / ci</strong></p>
+        <p><code>want to show…</code> → <strong>vole mostra…</strong></p>
+        <p><code>show you something</code> → <strong>mostra a tu alga cosa</strong></p>
         <p><code>whether…</code> / yes-no questions → <strong>esce</strong></p>
         <p>Common pronouns, articles, basic verb forms, and dictionary-backed content words.</p>
       </div>
@@ -83,6 +86,7 @@
     'i':'me','me':'me','you':'tu','he':'el','she':'el','it':'lo','we':'nos','they':'los',
     'my':'mea','your':'tua','his':'sua','her':'sua','our':'nosa','their':'sua',
     'the':'la','a':'un','an':'un','this':'esta','these':'estas','those':'aceles',
+    'him':'el','us':'nos','them':'los',
     'what':'cua','which':'cual','who':'ci','where':'do','when':'cuando','why':'perce','how':'como',
     'is':'es','are':'es','am':'es','was':'ia es','were':'ia es','be':'es','been':'es',
     'do':'fa','does':'fa','did':'ia fa','have':'ave','has':'ave','had':'ia ave',
@@ -314,6 +318,8 @@
     if ((plural || proper || mass) && plausiblePredicate(t(at))) return {predicate:at};
     return null;
   }
+  const thingAntecedents = new Set(['something','anything','everything','nothing']);
+  const personAntecedents = new Set(['someone','somebody','anyone','anybody','everyone','everybody','nobody','noone']);
   function classifyThat(tokens, i) {
     const t = j=>normalize(tokens[j]||'');
     const prev=t(i-1), next=t(i+1), prior=t(i-2);
@@ -321,6 +327,10 @@
     // Fixed subordinate expressions are translated as a unit elsewhere.
     if (prev==='than' || prev==='that') return {word:'acel',uncertain:false};
     if (!next || /^[^a-z]/.test(next)) return {word:'acel',uncertain:false};
+    if ((clause || plausiblePredicate(next)) && (thingAntecedents.has(prev) || personAntecedents.has(prev))) {
+      return {word:personAntecedents.has(prev)?'ci':'cual',uncertain:false};
+    }
+    if (clause && recipientPronouns.has(prev) && recipientVerbs[verbBase(prior)]) return {word:'ce',uncertain:false};
     if (clause && (i===0 || contentVerbs.has(verbBase(prev)) || isAdjective(prev) && !nounBase(prev))) {
       return {word:'ce',uncertain:false};
     }
@@ -351,6 +361,46 @@
   // Multiword dictionary glosses can otherwise hide a THAT token from the
   // clause analyzer. Keep conventional conjunctions, analyze other uses locally.
   const thatConjunctionPhrases = new Set(['so that','in order that','provided that','in that','now that','except that','given that','seeing that','considering that','such that','as long as that']);
+
+
+  // English TO has separate grammatical functions. A complement infinitive
+  // after verbs like WANT does not use an Elefen preposition.
+  const infinitiveGovernors = new Set('want hope wish like love prefer intend plan decide try attempt promise refuse manage begin start continue stop learn choose need desire expect forget remember agree offer dare seem pretend deserve fail'.split(' '));
+  const recipientPronouns = new Map([['me','me'],['you','tu'],['him','el'],['her','el'],['us','nos'],['them','los'],['it','lo']]);
+  const recipientVerbs = {
+    show:'mostra', give:'dona', send:'envia', tell:'dise', offer:'ofre',
+    lend:'presta', sell:'vende', bring:'porta', hand:'dona', pass:'pasa',
+    write:'scrive', teach:'ensenia'
+  };
+  function isComplementInfinitive(tokens, i) {
+    const t=j=>normalize(tokens[j]||'');
+    if (t(i)!=='to') return false;
+    const next=t(i+1);
+    const prior=t(i-1);
+    const governor=verbBase(prior);
+    if (!next || !plausiblePredicate(next)) return false;
+    // Bare or inflected English main verbs can govern an infinitive.
+    return infinitiveGovernors.has(governor) || ['how','what','when','where'].includes(prior);
+  }
+  function recipientAfter(tokens, i) {
+    const t=j=>normalize(tokens[j]||'');
+    const word=t(i), base=verbBase(word);
+    if (!Object.hasOwn(recipientVerbs,base)) return null;
+    if (i>0 && clauseDeterminers.has(t(i-1)) && t(i-1)!=='that') return null; // noun, e.g. "the show"
+    const person=t(i+1), after=t(i+2);
+    if (!recipientPronouns.has(person) || !after) return null;
+    const pluralOrMass = Boolean(irregularNouns[after]) || (after.endsWith('s') && Boolean(nounBase(after))) ||
+      ['water','food','money','coffee','tea','music','information','advice','help','news','time','work'].includes(after);
+    const content = thingAntecedents.has(after) || personAntecedents.has(after) ||
+      (after !== 'that' && clauseDeterminers.has(after)) || pluralOrMass ||
+      ['how','what','where','when','why','whether'].includes(after) ||
+      (after==='that' && (!t(i+3) || /^[^a-z]/.test(t(i+3)) || Boolean(clauseAfterThat(tokens,i+3)) || Boolean(nounBase(t(i+3)))));
+    // Do not mistake a possessive (e.g. "show her picture") or a direct
+    // human object ("show her to the door") for a recipient.
+    if (!content) return null;
+    const past = (Object.hasOwn(irregularBases,word) && word!==base) || word.endsWith('ed');
+    return {verb:(past?'ia ':'')+recipientVerbs[base], recipient:recipientPronouns.get(person)};
+  }
 
   function translateSentence(raw) {
     const trimmed = raw.trim();
@@ -399,12 +449,20 @@
         i++;
         continue;
       }
+      if (isComplementInfinitive(tokens,i)) continue;
+      const recipient = recipientAfter(tokens,i);
+      if (recipient) {
+        out.push(recipient.verb,'a',recipient.recipient);
+        i++;
+        continue;
+      }
       const phrase = longestPhrase(tokens,i);
       // Resolve grammatical THAT before a generic dictionary phrase can swallow it.
       const crossesThat = phrase && phrase.key.split(' ').includes('that') && !thatConjunctionPhrases.has(phrase.key);
       // The existing meal and posture rules supply contextual wording for these pairs.
+      const infinitivePhraseConflict = phrase && (isComplementInfinitive(tokens,i-1) && ['see you','see you again'].includes(phrase.key));
       const crossesCopula = phrase && i>0 && /^(here|there) (is|are|was|were)$/.test(phrase.key);
-      if (phrase && !crossesThat && !crossesCopula && !['eat dinner','have dinner','lay down','lie down'].includes(phrase.key)) {
+      if (phrase && !crossesThat && !crossesCopula && !infinitivePhraseConflict && !['eat dinner','have dinner','lay down','lie down'].includes(phrase.key)) {
         out.push(phrase.head.replace(/\bal\b/g, 'a la'));
         i += phrase.size - 1;
         continue;
@@ -472,6 +530,7 @@
         out.push('Esce'); continue;
       }
       let mapped;
+      if (isComplementInfinitive(tokens,i-1)) mapped=modalVerb(key) || undefined;
       if (key==='right' && ['am','is','are','was','were','be','been'].includes(prev) && (!next || /^[^a-z]/.test(next) || ['that','and','but','about'].includes(next))) mapped='coreta';
       const subjectBefore = ['i','you','he','she','it','we','they','who'].includes(prev) || (prev==='that' && ['ci','cual'].includes(out.at(-1))) || commonNouns.has(prev);
       if (subjectBefore && !builtin[key]) {
