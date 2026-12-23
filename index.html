@@ -182,10 +182,10 @@ window.analyzeDoQuestion = function(tokens, tools) {
   function parseDictionary(text) {
     const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
     const index = new Map();
-    let head = null, pos = '', english = [];
+    let head = null, pos = '', tags = [], english = [];
     const save = () => {
       if (!head) return;
-      const candidate = { head, pos };
+      const candidate = { head, pos, tags };
       for (const gloss of english) {
         const clean = gloss.toLowerCase().replace(/\([^)]*\)/g,' ').replace(/\s+/g,' ').trim();
         if (!clean) continue;
@@ -200,7 +200,7 @@ window.analyzeDoQuestion = function(tokens, tools) {
     for (const line of lines) {
       const m = line.match(/^([.+-])\s*(.+?)\s+--\s+(.+)$/);
       if (m) {
-        save(); head = m[2]; pos = m[3].split(/\s+/)[0].toLowerCase(); english = [];
+        save(); head = m[2]; [pos, ...tags] = m[3].toLowerCase().split(/\s+/); english = [];
         continue;
       }
       const e = line.match(/^\s+en:\s*(.*)$/i);
@@ -237,7 +237,19 @@ window.analyzeDoQuestion = function(tokens, tools) {
     }
     return choices[0].head;
   }
-  function lex(word, context='') { return builtin[normalize(word)] || dictionaryWord(word, context) || word; }
+  const basicColors = new Set(['black','white','red','green','yellow','brown','gray','grey','orange','purple','pink','violet','blue']);
+  function preferredColor(word) {
+    const key=normalize(word);
+    if (!basicColors.has(key)) return null;
+    const choices=forms.get(key)||[];
+    const color=choices.find(entry=>entry.tags.includes('color') && entry.pos==='ajetivo');
+    // Use blu as a default for an unspecified English blue; explicit
+    // light/sky blue is a separate dictionary phrase and becomes azul.
+    return color?.head || (key==='blue' ? 'blu' : null);
+  }
+  function lex(word, context='') {
+    return builtin[normalize(word)] || (context!=='verb' ? preferredColor(word) : null) || dictionaryWord(word, context) || word;
+  }
 
 
   function possessionAt(tokens, start) {
@@ -583,6 +595,18 @@ window.analyzeDoQuestion = function(tokens, tools) {
         i++;
         continue;
       }
+      if (word==='very' && following!=='same') {
+        const previous=normalize(tokens[i-1]||'');
+        const isDegree = isAdjective(following) ||
+          candidatesFor(following,'averbo').length>0 ||
+          ['much','well','often','soon','quickly','slowly','far','little'].includes(following);
+        const emphaticNoun=previous==='the' && Boolean(nounBase(following)) && !isDegree;
+        if (following && !emphaticNoun) {
+          out.push('multe');
+          if (following==='much') i++; // "very much" is one degree expression
+          continue;
+        }
+      }
       const phrase = longestPhrase(tokens,i);
       // Resolve grammatical THAT before a generic dictionary phrase can swallow it.
       const crossesPurpose = phrase && Array.from({length:phrase.size-1},(_,offset)=>i+offset+1).some(j=>isPurposeInfinitive(tokens,j));
@@ -658,7 +682,26 @@ window.analyzeDoQuestion = function(tokens, tools) {
       if (q && i === 0 && ['is','are','am','can','could','will','would','have','has'].includes(key)) {
         out.push('Esce'); continue;
       }
+      // A simple English attributive color precedes its noun; Elefen puts it after.
+      const color=preferredColor(key);
+      const colorNounBase=nounBase(next);
+      if (color && colorNounBase && clauseDeterminers.has(prev) &&
+          (candidatesFor(next,'nom').length || commonNouns.has(next) || colorNounBase!==next)) {
+        const direct=candidatesFor(next,'nom').find(entry=>entry.head===builtin[next]) || candidatesFor(next,'nom')[0];
+        let noun=direct?.head || builtin[next];
+        if (!noun && colorNounBase!==next) {
+          const singular=builtin[colorNounBase] || candidatesFor(colorNounBase,'nom')[0]?.head;
+          if (singular) noun=singular+(/[aeiou]$/.test(singular)?'s':'es');
+        }
+        if (noun) {
+          out.push(noun,color);
+          if (key==='blue') uncertain=true;
+          i++;
+          continue;
+        }
+      }
       let mapped;
+      if (key==='blue') uncertain=true;
       if (doQuestion && i===doQuestion.predicateIndex) mapped=modalVerb(key) || undefined;
       if (isComplementInfinitive(tokens,i-1) || isPurposeInfinitive(tokens,i-1) || (prev==='to' && normalize(tokens[i-2]||'')==='order' && normalize(tokens[i-3]||'')==='in')) mapped=modalVerb(key) || undefined;
       if (key==='right' && ['am','is','are','was','were','be','been'].includes(prev) && (!next || /^[^a-z]/.test(next) || ['that','and','but','about'].includes(next))) mapped='coreta';
