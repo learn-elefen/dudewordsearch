@@ -69,6 +69,7 @@
         <p><code>that car / I know that</code> → <strong>acel</strong></p>
         <p><code>something that… / someone that…</code> → <strong>cual / ci</strong></p>
         <p><code>want to show…</code> → <strong>vole mostra…</strong></p>
+        <p><code>go to the house to visit…</code> → <strong>vade a la casa per visita…</strong></p>
         <p><code>show you something</code> → <strong>mostra a tu alga cosa</strong></p>
         <p><code>do/does/did + subject + verb?</code> → <strong>esce</strong>; did adds <strong>ia</strong></p>
         <p><code>whether…</code> / yes-no questions → <strong>esce</strong></p>
@@ -435,7 +436,7 @@ window.analyzeDoQuestion = function(tokens, tools) {
 
   // English TO has separate grammatical functions. A complement infinitive
   // after verbs like WANT does not use an Elefen preposition.
-  const infinitiveGovernors = new Set('want hope wish like love prefer intend plan decide try attempt promise refuse manage begin start continue stop learn choose need desire expect forget remember agree offer dare seem pretend deserve fail'.split(' '));
+  const infinitiveGovernors = new Set('want hope wish like love prefer intend plan decide try attempt promise refuse manage begin start continue learn choose need desire expect forget remember agree offer dare seem pretend deserve fail'.split(' '));
   const recipientPronouns = new Map([['me','me'],['you','tu'],['him','el'],['her','el'],['us','nos'],['them','los'],['it','lo']]);
   const recipientVerbs = {
     show:'mostra', give:'dona', send:'envia', tell:'dise', offer:'ofre',
@@ -452,6 +453,47 @@ window.analyzeDoQuestion = function(tokens, tools) {
     // Bare or inflected English main verbs can govern an infinitive.
     return infinitiveGovernors.has(governor) || ['how','what','when','where'].includes(prior);
   }
+  // TO can be directional (a), a complement infinitive (no preposition),
+  // or a statement of purpose (per = in order to).
+  const purposeGovernors = new Set('go come travel walk run drive fly ride return arrive leave depart move stop visit work study train save buy get take bring make build create use open close call phone write read wait stay wake rise rush'.split(' '));
+  const objectControlVerbs = new Set('ask tell order command instruct teach invite persuade encourage allow force permit advise help want need expect remind require'.split(' '));
+  const purposeBoundaries = new Set(['and','or','but','because','so','if','although','when','while','before','after','that','which','who','whether','unless','since']);
+  const ambiguousDestinations = new Set(['work','school','church','bed','home','town','store','shop','park','market','camp','court','prison','jail','class','hospital','office']);
+  function isPurposeInfinitive(tokens,i) {
+    const t=j=>normalize(tokens[j]||'');
+    if (t(i)!=='to' || isComplementInfinitive(tokens,i)) return false;
+    let next=t(i+1);
+    if (next==='not') next=t(i+2);
+    if (!next || !plausiblePredicate(next) || clauseDeterminers.has(next) || clausePronouns.has(next)) return false;
+    // A place can also have a verb sense: "go to work / school / park".
+    // If no object follows, keep the original directional interpretation.
+    if (ambiguousDestinations.has(next)) {
+      const following=t(i+2);
+      if (!following || purposeBoundaries.has(following) || /^[^a-z]/.test(following) || ['to','at','in','on','from','with','for','today','tomorrow','now','here','there','home','yesterday'].includes(following)) return false;
+    }
+    // Do not confuse "ask you to visit" with the speaker's purpose.
+    for (let j=i-1;j>=Math.max(0,i-3);j--) {
+      if (purposeBoundaries.has(t(j)) || /^[^a-z]/.test(t(j))) break;
+      if (objectControlVerbs.has(verbBase(t(j)))) return false;
+      if (purposeGovernors.has(verbBase(t(j)))) break;
+    }
+    // Look back through a short destination or object phrase to the action
+    // that establishes the purpose. Never look across a clause boundary.
+    for (let j=i-1;j>=Math.max(0,i-12);j--) {
+      const word=t(j);
+      if (!word || purposeBoundaries.has(word) || /^[^a-z]/.test(word)) break;
+      const base=verbBase(word);
+      if (purposeGovernors.has(base)) {
+        // A word immediately following a determiner or possessive can be a noun
+        // (e.g. "the store"), not the governing action.
+        const previous=t(j-1);
+        if (clauseDeterminers.has(previous) || /['’]s$/.test(previous)) continue;
+        return true;
+      }
+    }
+    return false;
+  }
+
   function recipientAfter(tokens, i) {
     const t=j=>normalize(tokens[j]||'');
     const word=t(i), base=verbBase(word);
@@ -528,7 +570,13 @@ window.analyzeDoQuestion = function(tokens, tools) {
         i++;
         continue;
       }
+      if (word==='in' && following==='order' && third==='to') {
+        out.push('per');
+        i+=2;
+        continue;
+      }
       if (isComplementInfinitive(tokens,i)) continue;
+      if (isPurposeInfinitive(tokens,i)) { out.push('per'); continue; }
       const recipient = recipientAfter(tokens,i);
       if (recipient) {
         out.push(recipient.verb,'a',recipient.recipient);
@@ -537,12 +585,13 @@ window.analyzeDoQuestion = function(tokens, tools) {
       }
       const phrase = longestPhrase(tokens,i);
       // Resolve grammatical THAT before a generic dictionary phrase can swallow it.
+      const crossesPurpose = phrase && Array.from({length:phrase.size-1},(_,offset)=>i+offset+1).some(j=>isPurposeInfinitive(tokens,j));
       const crossesQuestionPredicate = phrase && doQuestion && i<doQuestion.predicateIndex && i+phrase.size>doQuestion.predicateIndex;
       const crossesThat = phrase && phrase.key.split(' ').includes('that') && !thatConjunctionPhrases.has(phrase.key);
       // The existing meal and posture rules supply contextual wording for these pairs.
-      const infinitivePhraseConflict = phrase && (isComplementInfinitive(tokens,i-1) && ['see you','see you again'].includes(phrase.key));
+      const infinitivePhraseConflict = phrase && ((isComplementInfinitive(tokens,i-1) || isPurposeInfinitive(tokens,i-1) || (normalize(tokens[i-1]||'')==='to' && normalize(tokens[i-2]||'')==='order')) && ['see you','see you again'].includes(phrase.key));
       const crossesCopula = phrase && i>0 && /^(here|there) (is|are|was|were)$/.test(phrase.key);
-      if (phrase && !crossesQuestionPredicate && !crossesThat && !crossesCopula && !infinitivePhraseConflict && !['eat dinner','have dinner','lay down','lie down'].includes(phrase.key)) {
+      if (phrase && !crossesPurpose && !crossesQuestionPredicate && !crossesThat && !crossesCopula && !infinitivePhraseConflict && !['eat dinner','have dinner','lay down','lie down'].includes(phrase.key)) {
         out.push(phrase.head.replace(/\bal\b/g, 'a la'));
         i += phrase.size - 1;
         continue;
@@ -611,7 +660,7 @@ window.analyzeDoQuestion = function(tokens, tools) {
       }
       let mapped;
       if (doQuestion && i===doQuestion.predicateIndex) mapped=modalVerb(key) || undefined;
-      if (isComplementInfinitive(tokens,i-1)) mapped=modalVerb(key) || undefined;
+      if (isComplementInfinitive(tokens,i-1) || isPurposeInfinitive(tokens,i-1) || (prev==='to' && normalize(tokens[i-2]||'')==='order' && normalize(tokens[i-3]||'')==='in')) mapped=modalVerb(key) || undefined;
       if (key==='right' && ['am','is','are','was','were','be','been'].includes(prev) && (!next || /^[^a-z]/.test(next) || ['that','and','but','about'].includes(next))) mapped='coreta';
       const subjectBefore = ['i','you','he','she','it','we','they','who'].includes(prev) || (prev==='that' && ['ci','cual'].includes(out.at(-1))) || commonNouns.has(prev);
       if (subjectBefore && !builtin[key]) {
